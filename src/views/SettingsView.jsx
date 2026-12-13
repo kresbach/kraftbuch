@@ -92,6 +92,19 @@ export default function SettingsView() {
       )}
 
       <fieldset className="field">
+        <legend className="field-label">{t('settings.autoFinish')}</legend>
+        <div className="segmented">
+          {[0, 30, 60, 90].map((m) => (
+            <button key={m} type="button" className={(state.settings.autoFinishMin ?? 30) === m ? 'is-on' : ''}
+              onClick={() => dispatch({ type: 'settings/update', patch: { autoFinishMin: m } })}>
+              {m === 0 ? t('settings.off') : `${m} min`}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">{t((state.settings.autoFinishMin ?? 30) > 0 ? 'settings.autoFinishHint' : 'settings.autoFinishOffHint')}</p>
+      </fieldset>
+
+      <fieldset className="field">
         <legend className="field-label">{t('settings.bar')}</legend>
         <div className="segmented">
           {[20, 15, 10].map((kg) => (

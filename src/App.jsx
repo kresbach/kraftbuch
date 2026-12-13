@@ -8,6 +8,8 @@ import SettingsView from './views/SettingsView.jsx';
 import { Icon } from './components/Icon.jsx';
 import { useI18n } from './i18n/index.jsx';
 import { useBackClose } from './utils/useBackClose.js';
+import { idleSince } from './state/reducer.js';
+import { useUndo } from './components/Undo.jsx';
 import { setBodyweightContext, setDumbbellContext, setUnit } from './utils/training.js';
 
 const TABS = [
@@ -35,6 +37,8 @@ export default function App() {
   setBodyweightContext(bodyweightIds, state.settings.bodyWeight); // Körpergewicht zählt bei Körpergewichtsübungen mit
   const dumbbellIds = useMemo(() => new Set([...exercises.values()].filter((e) => e.equipment === 'Kurzhantel').map((e) => e.id)), [exercises]);
   setDumbbellContext(dumbbellIds); // Kurzhantel: Gewicht je Hantel, zählt doppelt
+  useAutoFinish();
+  useSelectOnFocus();
   const { View, wide } = TABS.find((x) => x.id === tab);
   useHideTabbarWhileTyping();
   useBackClose(() => setTab('training'), tab !== 'training', { outer: true }); // Zurück führt von jedem Tab zum Training
@@ -82,5 +86,45 @@ function useHideTabbarWhileTyping() {
       document.removeEventListener('focusout', onFocusOut);
       document.body.classList.remove('keyboard-open');
     };
+  }, []);
+}
+
+// Training automatisch beenden, wenn eine Weile nichts mehr eingetragen wurde (Einstellung, Standard 30 min).
+// Als Endzeit zählt die letzte Eingabe; „Rückgängig“ holt das Training zurück.
+function useAutoFinish() {
+  const { state } = useStore();
+  const { t } = useI18n();
+  const withUndo = useUndo();
+  const w = state.activeWorkout;
+  const minutes = state.settings.autoFinishMin ?? 30;
+  useEffect(() => {
+    if (!w || !(minutes > 0)) return;
+    const check = () => {
+      const last = idleSince(w, minutes);
+      if (last == null) return;
+      withUndo(t('workout.autoFinished'), { type: 'workout/finish', finishedAt: new Date(last).toISOString() }, ['activeWorkout', 'workouts']);
+    };
+    check();
+    const timer = setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, [w, minutes, withUndo, t]);
+}
+
+// Zahlenfelder: beim Antippen den Inhalt markieren, damit Tippen ihn direkt überschreibt.
+function useSelectOnFocus() {
+  useEffect(() => {
+    const onFocus = (e) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement) || !['decimal', 'numeric'].includes(el.inputMode)) return;
+      // nach dem Antippen markieren – sonst setzt der Browser den Cursor wieder an die Tippstelle
+      setTimeout(() => { if (document.activeElement === el) el.select(); }, 0);
+      // mit der Maus würde das Loslassen der Taste die Markierung wieder aufheben
+      const keep = (ev) => ev.preventDefault();
+      el.addEventListener('mouseup', keep, { once: true });
+      setTimeout(() => el.removeEventListener('mouseup', keep), 500);
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => document.removeEventListener('focusin', onFocus);
   }, []);
 }

@@ -10,7 +10,7 @@ export const initialState = {
   plans: DEFAULT_PLANS,
   workouts: [], // abgeschlossene Trainings, neuestes zuerst
   activeWorkout: null, // laufendes Training
-  settings: { restSeconds: 90, barKg: 20 },
+  settings: { restSeconds: 90, barKg: 20, autoFinishMin: 30 },
   updatedAt: 0, // Zeitpunkt der letzten Änderung an synchronisierten Daten (für Cloud-Abgleich)
 };
 
@@ -119,7 +119,7 @@ function updateWorkoutExercise(state, exIndex, fn) {
   return { ...state, activeWorkout: { ...state.activeWorkout, exercises } };
 }
 
-export function reducer(state, action) {
+function baseReducer(state, action) {
   switch (action.type) {
     // ---- Übungen ----
     case 'exercise/add':
@@ -237,7 +237,10 @@ export function reducer(state, action) {
         .filter((ex) => ex.sets.length > 0);
       if (exercises.length === 0) return { ...state, activeWorkout: null };
       const bw = parseNum(state.settings.bodyWeight);
-      const finished = { ...w, exercises, finishedAt: new Date().toISOString(), ...(bw > 0 ? { bodyWeight: bw } : {}) };
+      const rest = { ...w };
+      delete rest.lastActivityAt;
+      // finishedAt: beim automatischen Beenden der Zeitpunkt der letzten Eingabe, sonst jetzt
+      const finished = { ...rest, exercises, finishedAt: action.finishedAt ?? new Date().toISOString(), ...(bw > 0 ? { bodyWeight: bw } : {}) };
       return { ...state, activeWorkout: null, workouts: [finished, ...state.workouts] };
     }
     case 'workout/note': // Notiz zum Training (ohne exIndex) oder zu einer Übung
@@ -296,4 +299,23 @@ export function rootReducer(state, action) {
   const next = reducer(state, action);
   if (action.type === 'data/replace' || next === state) return next;
   return SYNCED_KEYS.some((k) => next[k] !== state[k]) ? { ...next, updatedAt: Date.now() } : next;
+}
+
+// Jede Eingabe im laufenden Training merkt sich ihren Zeitpunkt – darauf beruht das automatische Beenden.
+// Auch „Rückgängig“ zählt, sonst würde ein automatisch beendetes Training sofort wieder beendet.
+const NOT_ACTIVITY = new Set(['workout/finish', 'workout/discard', 'workout/rest']);
+export function reducer(state, action) {
+  const next = baseReducer(state, action);
+  if (next.activeWorkout && next.activeWorkout !== state.activeWorkout
+    && (action.type.startsWith('workout/') || action.type === 'undo/restore') && !NOT_ACTIVITY.has(action.type)) {
+    return { ...next, activeWorkout: { ...next.activeWorkout, lastActivityAt: action.at ?? Date.now() } };
+  }
+  return next;
+}
+
+/** Ist das laufende Training seit `minutes` Minuten ohne Eingabe? Liefert dann den Zeitpunkt der letzten Eingabe (ms). */
+export function idleSince(w, minutes, now = Date.now()) {
+  if (!w || !(minutes > 0)) return null;
+  const last = w.lastActivityAt ?? Date.parse(w.startedAt);
+  return now - last >= minutes * 60_000 ? last : null;
 }

@@ -1,6 +1,6 @@
 // Schnelltest: node src/state/reducer.test.mjs
 import assert from 'node:assert/strict';
-import { initialState, normalizeData, reducer } from './reducer.js';
+import { idleSince, initialState, normalizeData, reducer } from './reducer.js';
 
 const start = reducer({ ...initialState, plans: [] }, { type: 'workout/start', planId: null });
 let s = reducer(start, { type: 'workout/addExercise', exerciseId: 'kniebeuge' }); // neue Übung: 3 leere Sätze
@@ -104,3 +104,27 @@ assert.equal(sets(t), 'x x x');
   assert.equal(st.activeWorkout.exercises[3].sets.length, 3);
 }
 console.log('reducer.js: alle Tests bestanden');
+
+// Automatisches Beenden: Eingaben merken sich ihre Zeit, Beenden übernimmt die Endzeit
+{
+  let st = reducer(initialState, { type: 'workout/start', planId: 'plan-ganzkoerper-a', at: 1000 });
+  assert.equal(st.activeWorkout.lastActivityAt, 1000);
+  st = reducer(st, { type: 'workout/rest', endsAt: 5000 });
+  assert.equal(st.activeWorkout.lastActivityAt, 1000); // Pause zählt nicht als Eingabe
+  assert.equal(idleSince(st.activeWorkout, 30, 1000 + 29 * 60_000), null);
+  assert.equal(idleSince(st.activeWorkout, 30, 1000 + 30 * 60_000), 1000);
+  assert.equal(idleSince(st.activeWorkout, 0, 1e12), null); // ausgeschaltet
+  assert.equal(idleSince({ startedAt: new Date(0).toISOString() }, 30, 31 * 60_000), 0); // ältere Trainings ohne Zeitstempel
+}
+{
+  let st = reducer(initialState, { type: 'workout/start', planId: 'plan-ganzkoerper-a' });
+  st = reducer(st, { type: 'workout/updateSet', exIndex: 0, setIndex: 0, patch: { kg: 60, reps: 5, done: true } });
+  st = reducer(st, { type: 'workout/finish', finishedAt: '2026-01-01T10:00:00.000Z' });
+  assert.equal(st.workouts[0].finishedAt, '2026-01-01T10:00:00.000Z');
+  assert.equal('lastActivityAt' in st.workouts[0], false);
+}
+{
+  const old = { id: 'w', name: 'X', startedAt: new Date(0).toISOString(), lastActivityAt: 0, exercises: [] };
+  const st = reducer({ ...initialState, activeWorkout: null }, { type: 'undo/restore', snapshot: { activeWorkout: old }, at: 5 });
+  assert.equal(st.activeWorkout.lastActivityAt, 5); // zurückgeholtes Training gilt als gerade benutzt
+}
